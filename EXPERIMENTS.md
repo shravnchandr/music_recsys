@@ -16,7 +16,11 @@ Unless an entry says otherwise:
 
 ## Scoreboard
 
-_No models yet._
+| Model | Recall@20 | NDCG@20 | Coverage | Entry |
+|---|---|---|---|---|
+| Random | 0.0003 | 0.0003 | 9.2% | E02 |
+| Popular, by listeners (all-time) | 0.0632 | 0.0618 | 0.20% | E02 |
+| **Popular, by listeners (last 28 days)** | **0.0735** | 0.0683 | 0.15% | E02 |
 
 ---
 
@@ -41,3 +45,30 @@ _No models yet._
 | Median session (30-minute gap) | 10 plays | Sequence models are worth trying |
 | Next play by the same artist | 48% | Strong local structure |
 | Listening by local hour | peaks 15:00–21:00, low ~05:00 | Time of day is a usable signal |
+
+## E02 · Evaluation setup and baselines (notebook 02)
+
+**Change:** introduced the standard setup above (temporal split, new artists only, top 20),
+plus `models.Random`, `models.Popularity(by="plays"|"users")` and `models.Favourites`.
+
+| Model | Precision@20 | Recall@20 | Hit rate@20 | NDCG@20 | Coverage |
+|---|---|---|---|---|---|
+| Random | 0.0003 | 0.0003 | 0.006 | 0.0003 | 9.18% |
+| Popular, by plays | 0.0454 | 0.0595 | 0.364 | 0.0563 | 0.13% |
+| Popular, by listeners | 0.0529 | 0.0632 | 0.393 | 0.0618 | 0.20% |
+| Popular, by listeners, last 7 days | 0.0580 | 0.0713 | 0.443 | 0.0684 | 0.14% |
+| **Popular, by listeners, last 28 days** | 0.0592 | **0.0735** | 0.450 | 0.0683 | 0.15% |
+| Popular, by listeners, last 90 days | 0.0589 | 0.0728 | 0.447 | 0.0683 | 0.16% |
+| Popular, by listeners, last 365 days | 0.0542 | 0.0651 | 0.416 | 0.0634 | 0.17% |
+
+**Repeats counted as hits** (`new_only=False`, already-played artists not excluded):
+own favourites 0.552 recall@20 vs popularity 0.232. This confirms the choice to test on new artists only.
+
+**Recall@20 for all-time popularity, by user activity quartile** (lightest → heaviest):
+0.098, 0.063, 0.046, 0.046. 61% of users get no hits.
+
+**Conclusions:**
+- Counting listeners beats counting plays, because heavy users' niche replays distort play counts.
+- Recency helps: a 28-day window is about 16% better than all-time popularity. **It is the baseline to beat.**
+- Popularity serves light users. Heavy users have already heard the head, and that's where personalisation must help.
+- Capped recall@k dips at small k (it equals precision until k exceeds a user's number of new artists), so read the curve with care.
