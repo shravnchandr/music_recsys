@@ -20,7 +20,9 @@ Unless an entry says otherwise:
 |---|---|---|---|---|
 | Random | 0.0003 | 0.0003 | 9.2% | E02 |
 | Popular, by listeners (all-time) | 0.0632 | 0.0618 | 0.20% | E02 |
-| **Popular, by listeners (last 28 days)** | **0.0735** | 0.0683 | 0.15% | E02 |
+| Popular, by listeners (last 28 days) | 0.0735 | 0.0683 | 0.15% | E02 |
+| ItemKNN (k=100, log, all-time profile) | 0.0730 | 0.0727 | 1.08% | E03 |
+| **ItemKNN, 30-day half-life profile** | **0.0814** | **0.0810** | 1.56% | E03 |
 
 ---
 
@@ -72,3 +74,61 @@ own favourites 0.552 recall@20 vs popularity 0.232. This confirms the choice to 
 - Recency helps: a 28-day window is about 16% better than all-time popularity. **It is the baseline to beat.**
 - Popularity serves light users. Heavy users have already heard the head, and that's where personalisation must help.
 - Capped recall@k dips at small k (it equals precision until k exceeds a user's number of new artists), so read the curve with care.
+
+## E03 · Item-item collaborative filtering (notebook 03)
+
+**Change:** added `models.ItemKNN`: cosine similarity over users × artists columns, the top k
+neighbours per artist, and score = weighted profile · S. Defaults are k=100, weighting=log
+(log1p of plays), min_users=5 (24,082 artists) and shrink=0. Also added
+`models.weight`, `data.decayed_matrix`, `ItemKNN.score_with` and `evaluate.paired_ci`.
+Fitting takes about 7 s.
+
+**Default vs baseline:**
+
+| Model | Precision@20 | Recall@20 | Hit rate@20 | NDCG@20 | Coverage |
+|---|---|---|---|---|---|
+| Popular, last 28 days | 0.0592 | 0.0735 | 0.450 | 0.0683 | 0.15% |
+| ItemKNN (defaults) | 0.0658 | 0.0730 | 0.455 | 0.0727 | 1.08% |
+
+Paired bootstrap on recall, ItemKNN minus popular (28d): −0.0005, 95% CI [−0.0094, +0.0079].
+**Not significant.** ItemKNN is better for 24.1% of users and worse for 19.0%. The two lists
+share 35% of their artists.
+
+**Settings sweep** (one knob at a time from the defaults; recall@20 / coverage):
+
+| Knob | Values → recall@20 (coverage) |
+|---|---|
+| weighting | count 0.0238 (2.86%) · **log 0.0730** (1.08%) · binary 0.0685 (0.59%) |
+| k | 10: 0.0727 · 50: 0.0738 · 100: 0.0730 · 1000: 0.0773 |
+| min_users | 2: 0.0724 · 5: 0.0730 · 20: 0.0742 |
+| shrink | 0: 0.0730 · 10: 0.0752 · 50: 0.0713 |
+
+Only weighting has a large effect. Raw counts let a single superfan dominate similarities.
+The other knobs move results less than the noise (standard error of recall ≈ 0.005).
+
+**Reachability ceiling:** artists below `min_users` can't be recommended. At min_users = 2, 5
+and 20, the share of test artists that are reachable is 75%, 64% and 45%. This is the item
+cold-start problem.
+
+**Recency-weighted user profiles** (similarities unchanged; each user's plays decay with the given half-life):
+
+| Half-life | Recall@20 | NDCG@20 | Coverage |
+|---|---|---|---|
+| 7 days | 0.0753 | 0.0747 | 2.02% |
+| **30 days** | **0.0814** | **0.0810** | 1.56% |
+| 90 days | 0.0788 | 0.0777 | 1.38% |
+| 365 days | 0.0750 | 0.0746 | 1.15% |
+| none | 0.0730 | 0.0727 | 1.08% |
+
+- 30-day profile vs all-time profile: +0.0084, CI [+0.0045, +0.0124]. **Significant.**
+- 30-day profile vs popular (28d): +0.0079, CI [−0.0023, +0.0168]. Not significant (yet).
+
+**Library check:** `implicit` CosineRecommender(K=100) on log-weighted input scored 0.0705,
+and BM25Recommender(K=100) on counts scored 0.0699. Ours scored 0.0730. They're close, so the
+implementation is trusted. The differences come from the rare-artist cutoff and tie handling.
+
+**Conclusions:**
+- Item-kNN matches the best baseline on accuracy with 7× the coverage, and it gives
+  personal, explainable lists ("because you played…").
+- Recency of the user profile is the first significant improvement.
+- About a third of discoveries are artists too rare for any collaborative model to recommend.
