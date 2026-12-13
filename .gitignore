@@ -1,0 +1,15 @@
+# Datasets (large, and licensed for non-commercial use only)
+data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
