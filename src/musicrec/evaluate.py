@@ -128,3 +128,17 @@ def compare(models: dict, split: Split, k: int = 20, exclude_seen: bool = True) 
         rows.append({"model": name, **{m: round(float(v), 4) for m, v in report(recs, split.test, split.test_users).items()}})
     return pl.DataFrame(rows)
 
+
+def paired_ci(a: np.ndarray, b: np.ndarray, n_boot: int = 2000, seed: int = 0) -> dict[str, float]:
+    """Is model A really better than model B? Bootstrap the per-user difference a - b.
+
+    Resample users with replacement many times and recompute the mean difference. If the
+    95% interval excludes 0, the gap is unlikely to be luck in who ended up in the test set.
+    """
+    d = a - b
+    rng = np.random.default_rng(seed)
+    boots = d[rng.integers(0, len(d), (n_boot, len(d)))].mean(axis=1)
+    lo, hi = np.percentile(boots, [2.5, 97.5])
+    return {"mean_diff": round(float(d.mean()), 4), "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4),
+            "a_better": round(float((d > 0).mean()), 3), "b_better": round(float((d < 0).mean()), 3)}
+

@@ -147,3 +147,26 @@ def interaction_matrix(
         shape=(n_users, n_items),
     )
 
+
+def decayed_matrix(
+    events: pl.DataFrame, now, half_life_days: float, item: str = "artist_id", shape: tuple[int, int] | None = None
+) -> sp.csr_matrix:
+    """Like interaction_matrix, but each play counts 0.5 ** (age / half_life) instead of 1.
+
+    A play from `now` counts 1, one from half_life_days earlier counts 0.5, and so on.
+    It describes what a user is into *lately* rather than over all time.
+    """
+    age_days = (now - events["ts"]).dt.total_seconds() / 86400
+    w = (
+        events.select("user_id", item, w=0.5 ** (age_days / half_life_days))
+        .group_by("user_id", item)
+        .agg(pl.col("w").sum())
+    )
+    shape = shape or (int(events["user_id"].max()) + 1, int(events[item].max()) + 1)
+    return sp.csr_matrix(
+        (
+            w["w"].to_numpy().astype(np.float32),
+            (w["user_id"].to_numpy().astype(np.int64), w[item].to_numpy().astype(np.int64)),
+        ),
+        shape=shape,
+    )
