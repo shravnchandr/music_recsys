@@ -142,3 +142,20 @@ def paired_ci(a: np.ndarray, b: np.ndarray, n_boot: int = 2000, seed: int = 0) -
     return {"mean_diff": round(float(d.mean()), 4), "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4),
             "a_better": round(float((d > 0).mean()), 3), "b_better": round(float((d < 0).mean()), 3)}
 
+
+def validation_split(events: pl.DataFrame, item: str = "artist_id", test_frac: float = 0.1,
+                     val_frac: float = 0.1, new_only: bool = True) -> Split:
+    """A split for tuning that never touches the test period.
+
+    Drop the test period, then cut the remaining (training) plays the same way: the last
+    `val_frac` of them become the validation target. Pick settings here, then evaluate the
+    chosen model once on `temporal_split`. Choosing settings by their test score overfits
+    the test set and flatters the winner.
+    """
+    test_cutoff = events["ts"].quantile(1 - test_frac, interpolation="lower")
+    past = events.filter(pl.col("ts") < test_cutoff)
+    split = temporal_split(past, item, test_frac=val_frac / (1 - test_frac), new_only=new_only)
+    shape = (int(events["user_id"].max()) + 1, int(events[item].max()) + 1)   # same width as the test split
+    split.train.resize(shape)
+    split.test.resize(shape)
+    return split

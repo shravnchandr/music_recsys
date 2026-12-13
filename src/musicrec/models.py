@@ -131,6 +131,99 @@ class ItemKNN:
         return [(int(contrib.indices[t]), float(contrib.data[t])) for t in top]
 
 
+class ALS:
+    """Matrix factorisation for implicit feedback (Hu, Koren & Volinsky, 2008).
+
+    Learn a vector x_u for every user and y_i for every item, each of length `factors`, so that
+    x_u · y_i ≈ p_ui, where p_ui = 1 if u played i and 0 otherwise. Every cell counts,
+    including the ~99.5% of zeros, weighted by a confidence c_ui = 1 + alpha · r_ui
+    (r = weighted plays). A zero is "probably not interested", with low confidence.
+    Loss:  Σ_ui c_ui (p_ui − x_u·y_i)²  +  reg · (Σ‖x_u‖² + Σ‖y_i‖²)
+
+    Fixing Y makes the loss quadratic in each x_u, so x_u has a closed form (and vice versa).
+    "Alternating least squares" just repeats: solve all users, solve all items.
+        x_u = (YᵀY + Yᵀ(C_u − I)Y + reg·I)⁻¹ · Yᵀ C_u p_u
+    YᵀY is shared by every user, and the correction only involves items u actually played,
+    so each step is cheap despite the dense loss.
+    """
+
+    def __init__(self, factors: int = 64, reg: float = 0.1, alpha: float = 10.0, iterations: int = 15,
+                 weighting: str = "log", min_users: int = 5, seed: int = 0, track_loss: bool = False):
+        self.factors, self.reg, self.alpha, self.iterations = factors, reg, alpha, iterations
+        self.weighting, self.min_users, self.seed, self.track_loss = weighting, min_users, seed, track_loss
+
+    def _solve(self, R: sp.csr_matrix, Y: np.ndarray) -> np.ndarray:
+        """One half-step: the best row vector for every row of R, given the other side's factors Y."""
+        f = Y.shape[1]
+        YtY = Y.T @ Y + self.reg * np.eye(f, dtype=np.float64)
+        out = np.zeros((R.shape[0], f), dtype=np.float32)
+        for u in range(R.shape[0]):
+            lo, hi = R.indptr[u], R.indptr[u + 1]
+            if lo == hi:
+                continue                                   # no plays: leave at zero
+            idx, conf = R.indices[lo:hi], 1.0 + self.alpha * R.data[lo:hi]
+            Yu = Y[idx].astype(np.float64)
+            A = YtY + (Yu.T * (conf - 1.0)) @ Yu           # YᵀY + Yᵀ(C_u − I)Y + reg·I
+            b = Yu.T @ conf                                # Yᵀ C_u p_u   (p = 1 on played items)
+            out[u] = np.linalg.solve(A, b)
+        return out
+
+    def _loss(self, R: sp.csr_matrix) -> float:
+        """Full objective, including every zero cell, computed without a dense users × items matrix.
+        Σ_all s² = trace(XᵀX · YᵀY); then correct the played cells, where p = 1 and c > 1."""
+        X, Y = self.user_factors.astype(np.float64), self.item_factors.astype(np.float64)
+        total = np.sum((X.T @ X) * (Y.T @ Y))
+        rows = np.repeat(np.arange(R.shape[0]), np.diff(R.indptr))
+        s = np.einsum("ij,ij->i", X[rows], Y[R.indices])
+        conf = 1.0 + self.alpha * R.data
+        total += np.sum(conf * (1 - s) ** 2 - s**2)
+        return float(total + self.reg * (np.sum(X**2) + np.sum(Y**2)))
+
+    def fit(self, X: sp.csr_matrix) -> "ALS":
+        self.n_items = X.shape[1]
+        listeners = np.asarray((X > 0).sum(axis=0)).ravel()
+        self.items = np.flatnonzero(listeners >= self.min_users)
+        R = weight(X, self.weighting)[:, self.items].tocsr()
+        Rt = R.T.tocsr()
+        rng = np.random.default_rng(self.seed)
+        self.user_factors = (rng.standard_normal((X.shape[0], self.factors)) * 0.01).astype(np.float32)
+        self.item_factors = (rng.standard_normal((len(self.items), self.factors)) * 0.01).astype(np.float32)
+        self.losses = []
+        for _ in range(self.iterations):
+            self.user_factors = self._solve(R, self.item_factors)
+            self.item_factors = self._solve(Rt, self.user_factors)
+            if self.track_loss:
+                self.losses.append(self._loss(R))
+        return self
+
+    def _expand(self, s: np.ndarray) -> np.ndarray:
+        full = np.full((s.shape[0], self.n_items), -np.inf, dtype=np.float32)   # unmodelled items never win
+        full[:, self.items] = s
+        return full
+
+    def score(self, users: np.ndarray) -> np.ndarray:
+        return self._expand(self.user_factors[users] @ self.item_factors.T)
+
+    def fold_in(self, profile: sp.csr_matrix) -> np.ndarray:
+        """User vectors for any profile (e.g. recency-weighted plays), keeping item vectors fixed.
+        This is the same closed-form user step, which is also how a new user would be handled."""
+        return self._solve(weight(profile, self.weighting)[:, self.items].tocsr(), self.item_factors)
+
+    def score_with(self, profile: sp.csr_matrix, users: np.ndarray) -> np.ndarray:
+        return self._expand(self.fold_in(profile[users]) @ self.item_factors.T)
+
+    def similar(self, item: int, n: int = 10) -> list[tuple[int, float]]:
+        """Nearest items by cosine of their factor vectors."""
+        pos = np.searchsorted(self.items, item)
+        if pos >= len(self.items) or self.items[pos] != item:
+            return []
+        Y = self.item_factors / (np.linalg.norm(self.item_factors, axis=1, keepdims=True) + 1e-9)
+        sims = Y @ Y[pos]
+        sims[pos] = -np.inf
+        top = np.argsort(-sims)[:n]
+        return [(int(self.items[t]), float(sims[t])) for t in top]
+
+
 class Favourites:
     """Each user's own most-played items. Only makes sense when repeats count as hits."""
 
