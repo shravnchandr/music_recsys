@@ -13,6 +13,9 @@ Unless an entry says otherwise:
   851 test users with a median of 34 new artists each.
 - **Ranking:** top 20 per user, excluding artists already played in training.
 - **Significance:** paired bootstrap over users, 2,000 resamples, 95% interval (`evaluate.paired_ci`).
+- **Tuning (from E04):** settings are chosen on `validation_split`. That split drops the test
+  period and cuts the remaining plays at 2008-10-16 19:54 UTC, giving 687 validation users.
+  The test set is used once per chosen model.
 
 ## Scoreboard
 
@@ -22,7 +25,9 @@ Unless an entry says otherwise:
 | Popular, by listeners (all-time) | 0.0632 | 0.0618 | 0.20% | E02 |
 | Popular, by listeners (last 28 days) | 0.0735 | 0.0683 | 0.15% | E02 |
 | ItemKNN (k=100, log, all-time profile) | 0.0730 | 0.0727 | 1.08% | E03 |
-| **ItemKNN, 30-day half-life profile** | **0.0814** | **0.0810** | 1.56% | E03 |
+| ItemKNN, 7-day half-life profile (validation-tuned) | 0.0753 | 0.0747 | 2.02% | E03, E04 |
+| ~~ItemKNN, 30-day half-life profile~~ (test-tuned, superseded) | ~~0.0814~~ | ~~0.0810~~ | 1.56% | E03 |
+| **ALS (64 factors, α=1, λ=10, log)** | **0.0844** | **0.0857** | 1.56% | E04 |
 
 ---
 
@@ -123,6 +128,10 @@ cold-start problem.
 - 30-day profile vs all-time profile: +0.0084, CI [+0.0045, +0.0124]. **Significant.**
 - 30-day profile vs popular (28d): +0.0079, CI [−0.0023, +0.0168]. Not significant (yet).
 
+> **Correction (E04):** the 30-day half-life was chosen by its test score. On the validation
+> split the best half-life is 7 days (val recall: 7d 0.0997, 30d 0.0984, 90d 0.0963, 365d 0.0924),
+> which scores **0.0753** on test. The 0.0814 figure is test-tuned and superseded.
+
 **Library check:** `implicit` CosineRecommender(K=100) on log-weighted input scored 0.0705,
 and BM25Recommender(K=100) on counts scored 0.0699. Ours scored 0.0730. They're close, so the
 implementation is trusted. The differences come from the rare-artist cutoff and tie handling.
@@ -132,3 +141,52 @@ implementation is trusted. The differences come from the rare-artist cutoff and 
   personal, explainable lists ("because you played…").
 - Recency of the user profile is the first significant improvement.
 - About a third of discoveries are artists too rare for any collaborative model to recommend.
+
+## E04 · Matrix factorisation, ALS (notebook 04)
+
+**Change:** added `models.ALS`, implicit-feedback ALS (Hu, Koren & Volinsky 2008) with exact
+per-row solves. Confidence is c = 1 + α·r, with r = log1p(plays); min_users=5; 10 iterations
+(≈10 s). It provides `fold_in`/`score_with` for scoring alternative user profiles and
+`similar` for neighbours by cosine of the factors. Also added `evaluate.validation_split`
+and adopted the tuning protocol above.
+
+**Defaults are poor:** factors=64, α=10, λ=0.1 gives test recall@20 0.0654 (coverage 2.3%),
+below item-kNN.
+
+**Validation grid** (factors=64, val recall@20):
+
+| α \ λ | 0.1 | 10 | 100 |
+|---|---|---|---|
+| 0.3 | 0.1070 | 0.1095 | 0.0875 |
+| **1** | 0.1081 | **0.1101** | 0.0991 |
+| 3 | 0.1047 | 0.1058 | 0.1092 |
+| 10 | 0.0892 | 0.0913 | 0.1033 |
+
+Factors at α=1, λ=10: 16 → 0.1020, 32 → 0.1100, 64 → 0.1101, 128 → 0.1053.
+**Chosen: factors=64, α=1, λ=10.** The optimum is broad, and α matters most: a high α
+over-trusts each play. (An earlier test-set sweep, now discarded, pointed the same way:
+α=1 gave 0.0820 against 0.0674 for α=10.)
+
+**Test (evaluated once):**
+
+| Model | Precision@20 | Recall@20 | Hit rate@20 | NDCG@20 | Coverage | Median listeners of recs |
+|---|---|---|---|---|---|---|
+| Popular, last 28 days | 0.0592 | 0.0735 | 0.450 | 0.0683 | 0.15% | 474 |
+| ItemKNN, 7-day profile | 0.0662 | 0.0753 | 0.449 | 0.0747 | 2.02% | 302 |
+| **ALS (64, α=1, λ=10)** | 0.0762 | **0.0844** | 0.517 | **0.0857** | 1.56% | 252 |
+| `implicit` ALS, same settings | 0.0778 | 0.0849 | 0.517 | 0.0857 | 1.44% | 264 |
+
+- ALS vs popular (28d): +0.0108, CI [+0.0012, +0.0202]. **Significant**, the first model to beat the baseline.
+- ALS vs ItemKNN with the 7-day profile: +0.0091, CI [+0.0018, +0.0166]. **Significant.**
+- Recency fold-in doesn't help ALS. 7-day profile: 0.0824, −0.0020 [−0.0058, +0.0012].
+  30-day profile: 0.0847, +0.0004 [−0.0033, +0.0036]. (Validation: 7d 0.1083, 30d 0.1114, 90d 0.1112, none 0.1101.)
+- `implicit` matches ours and fits in 1.7 s against 9.6 s (conjugate gradient in C++ vs exact solves in Python).
+
+**Popularity bias, first measurement:** the artists users actually discovered in the test period
+had a median of **14** training listeners, and 18% had **zero**. The models' recommendations
+had medians between 252 and 474. Every model is far more mainstream than real discovery.
+
+**Conclusions:**
+- Tuned ALS is the best model so far and the first significant win over popularity.
+- Tuning on test had inflated the E03 recency result (see the correction there). Validation-only tuning from now on.
+- The gap between recommended and discovered popularity motivates the bias work in Part 2.

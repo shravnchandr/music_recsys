@@ -12,6 +12,8 @@ Music recommendation research on real listening data. Python 3.12 with uv; the p
 - Approach: build each model from scratch first, then compare with a library implementation.
   Keep notebooks explanatory, since they're also for learning.
 - Report results honestly. A difference counts only if `evaluate.paired_ci` excludes zero.
+- **Tune settings on `evaluate.validation_split` only.** Evaluate each chosen model once on
+  the test split. Choosing by test score overfits the test set; it happened once (E03) and was corrected in E04.
 
 ## Conventions
 

@@ -23,7 +23,7 @@ The first notebook converts the raw TSV to Parquet (`data/lastfm1k/`). That take
 | Path | What it is |
 |------|------------|
 | `src/musicrec/data.py` | Loads Last.fm-1K into integer-keyed Parquet tables and builds the users × items matrix |
-| `src/musicrec/evaluate.py` | Temporal train/test split, top-k recommendation, metrics and significance tests |
+| `src/musicrec/evaluate.py` | Temporal test and validation splits, top-k recommendation, metrics and significance tests |
 | `src/musicrec/models.py` | Recommenders with a shared `fit(X)` / `score(users)` interface |
 | `notebooks/` | One notebook per topic, in order |
 | `EXPERIMENTS.md` | Log of every model change, its settings and its results |
@@ -35,6 +35,7 @@ The first notebook converts the raw TSV to Parquet (`data/lastfm1k/`). That take
 | 01 | Explore the data | Sparsity, the long tail, repeat listening, sessions, time of day |
 | 02 | Baselines and evaluation | Temporal split, metrics by hand, popularity baselines, why only new artists count |
 | 03 | Item-item collaborative filtering | Cosine item-kNN by hand, the knobs, bootstrap significance, recency-weighted profiles, explanations |
+| 04 | Matrix factorisation (ALS) | Implicit ALS by hand, validation-only tuning, taste-space map, first popularity-bias measurement |
 
 ## Dataset
 
