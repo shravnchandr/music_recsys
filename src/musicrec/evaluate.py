@@ -1,0 +1,130 @@
+"""Splitting, top-k recommendation and ranking metrics shared by every model.
+
+Every model in the notebooks gets the same treatment:
+
+    split = temporal_split(events, item="artist_id")   # train on the past, test on the future
+    model.fit(split.train)                             # train is a users × items CSR matrix
+    recs = recommend(model.score, split.test_users, k=20, exclude=split.train)
+    report(recs, split.test, k=20)                     # recall, ndcg, ...
+
+A model is anything with `score(user_ids) -> np.ndarray` of shape (len(user_ids), n_items).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Callable
+
+import numpy as np
+import polars as pl
+import scipy.sparse as sp
+
+from .data import interaction_matrix
+
+
+@dataclass
+class Split:
+    train: sp.csr_matrix     # play counts before the cutoff
+    test: sp.csr_matrix      # 1 where the user played the item after the cutoff (the "truth")
+    test_users: np.ndarray   # users with at least one test item, the ones we evaluate
+    cutoff: datetime
+
+
+def temporal_split(
+    events: pl.DataFrame, item: str = "artist_id", test_frac: float = 0.1, new_only: bool = True
+) -> Split:
+    """Train on the earliest (1 - test_frac) of plays, test on the rest.
+
+    A random split would leak the future into training. Real recommenders only ever
+    know the past, so we cut at a point in time.
+
+    new_only=True keeps only test items the user never played in train. People replay
+    the same artists constantly, so "predict what they'll play" is mostly "predict their
+    favourites again". new_only measures discovery instead, which is the harder and more
+    interesting question.
+    """
+    n_users = int(events["user_id"].max()) + 1
+    n_items = int(events[item].max()) + 1
+    cutoff = events["ts"].quantile(1 - test_frac, interpolation="lower")
+    train = interaction_matrix(events.filter(pl.col("ts") < cutoff), item, n_users, n_items)
+    test = interaction_matrix(events.filter(pl.col("ts") >= cutoff), item, n_users, n_items)
+    test.data[:] = 1
+    if new_only:
+        seen = train.copy()
+        seen.data[:] = 1
+        test = (test - test.multiply(seen)).tocsr()
+        test.eliminate_zeros()
+    # Only evaluate users we know something about and who did something new afterwards.
+    has_train = np.diff(train.indptr) > 0
+    has_test = np.diff(test.indptr) > 0
+    test_users = np.flatnonzero(has_train & has_test)
+    return Split(train, test, test_users, cutoff)
+
+
+def recommend(
+    score: Callable[[np.ndarray], np.ndarray],
+    users: np.ndarray,
+    k: int = 20,
+    exclude: sp.csr_matrix | None = None,
+    batch: int = 256,
+) -> np.ndarray:
+    """Top-k item ids per user, best first. Items in `exclude` (already heard) are skipped."""
+    out = np.empty((len(users), k), dtype=np.int64)
+    for start in range(0, len(users), batch):
+        u = users[start : start + batch]
+        s = np.asarray(score(u), dtype=np.float32).copy()
+        if exclude is not None:
+            rows, cols = exclude[u].nonzero()
+            s[rows, cols] = -np.inf
+        top = np.argpartition(-s, k, axis=1)[:, :k]          # the k best, unordered: O(n)
+        order = np.argsort(-np.take_along_axis(s, top, 1), axis=1)
+        out[start : start + batch] = np.take_along_axis(top, order, 1)
+    return out
+
+
+def _hits(recs: np.ndarray, truth: sp.csr_matrix, users: np.ndarray) -> np.ndarray:
+    """Boolean (n_users, k): was the j-th recommendation actually played?"""
+    return np.asarray(truth[users[:, None], recs].todense()) > 0
+
+
+def report(recs: np.ndarray, truth: sp.csr_matrix, users: np.ndarray, k: int | None = None) -> dict[str, float]:
+    """Ranking metrics averaged over users.
+
+    precision@k  share of the k recommendations that were played
+    recall@k     share of the user's new items that we found (capped at k so it can reach 1)
+    hit_rate@k   share of users with at least one hit
+    ndcg@k       like recall, but a hit at rank 1 is worth more than a hit at rank k
+    coverage     share of the whole catalogue that appears in anyone's list
+    """
+    k = k or recs.shape[1]
+    recs = recs[:, :k]
+    hits = _hits(recs, truth, users)
+    n_true = np.diff(truth.indptr)[users]
+    discount = 1 / np.log2(np.arange(2, k + 2))
+    dcg = (hits * discount).sum(1)
+    ideal = np.cumsum(discount)[np.minimum(n_true, k) - 1]
+    return {
+        f"precision@{k}": hits.mean(),
+        f"recall@{k}": (hits.sum(1) / np.minimum(n_true, k)).mean(),
+        f"hit_rate@{k}": hits.any(1).mean(),
+        f"ndcg@{k}": (dcg / ideal).mean(),
+        "coverage": len(np.unique(recs)) / truth.shape[1],
+    }
+
+
+def per_user_recall(recs: np.ndarray, truth: sp.csr_matrix, users: np.ndarray) -> np.ndarray:
+    """recall@k for each user separately, to see who the model works for."""
+    hits = _hits(recs, truth, users)
+    return hits.sum(1) / np.minimum(np.diff(truth.indptr)[users], recs.shape[1])
+
+
+def compare(models: dict, split: Split, k: int = 20, exclude_seen: bool = True) -> pl.DataFrame:
+    """Fit each model on split.train, recommend k items per test user, and tabulate metrics."""
+    rows = []
+    for name, model in models.items():
+        model.fit(split.train)
+        recs = recommend(model.score, split.test_users, k, exclude=split.train if exclude_seen else None)
+        rows.append({"model": name, **{m: round(float(v), 4) for m, v in report(recs, split.test, split.test_users).items()}})
+    return pl.DataFrame(rows)
+
