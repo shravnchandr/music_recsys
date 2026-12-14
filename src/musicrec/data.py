@@ -16,6 +16,7 @@ Ids are dense integers 0..n-1, numbered by popularity, so id 0 is the most playe
 
 from __future__ import annotations
 
+import os
 import tarfile
 from pathlib import Path
 
@@ -23,13 +24,28 @@ import numpy as np
 import polars as pl
 import scipy.sparse as sp
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
-RAW_ARCHIVE = DATA_DIR / "raw" / "lastfm-dataset-1K.tar.gz"
-RAW_DIR = DATA_DIR / "raw" / "lastfm-dataset-1K"
-OUT_DIR = DATA_DIR / "lastfm1k"
-
 _PLAYS_TSV = "userid-timestamp-artid-artname-traid-traname.tsv"
 _PROFILE_TSV = "userid-profile.tsv"
+
+ON_KAGGLE = Path("/kaggle/input").is_dir()
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+RAW_ARCHIVE = DATA_DIR / "raw" / "lastfm-dataset-1K.tar.gz"
+
+
+def _find_raw_dir() -> Path:
+    """Where the raw TSVs are: $MUSICREC_RAW_DIR, else any attached Kaggle input, else data/raw/."""
+    if os.environ.get("MUSICREC_RAW_DIR"):
+        return Path(os.environ["MUSICREC_RAW_DIR"])
+    if ON_KAGGLE:
+        found = sorted(Path("/kaggle/input").rglob(_PLAYS_TSV))
+        if found:
+            return found[0].parent
+    return DATA_DIR / "raw" / "lastfm-dataset-1K"
+
+
+RAW_DIR = _find_raw_dir()
+# The Parquet cache. On Kaggle it goes to /tmp so it isn't saved (and downloaded) as output.
+OUT_DIR = Path(os.environ.get("MUSICREC_CACHE_DIR") or ("/tmp/musicrec/lastfm1k" if ON_KAGGLE else DATA_DIR / "lastfm1k"))
 
 
 def _extract() -> None:

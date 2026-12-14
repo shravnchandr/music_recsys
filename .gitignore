@@ -13,3 +13,6 @@ __pycache__/
 .DS_Store
 .vscode/
 .idea/
+
+# Kaggle staging (scripts/kaggle_run.py)
+build/
