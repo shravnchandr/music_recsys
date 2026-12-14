@@ -77,9 +77,14 @@ def recommend(
         if exclude is not None:
             rows, cols = exclude[u].nonzero()
             s[rows, cols] = -np.inf
-        top = np.argpartition(-s, k, axis=1)[:, :k]          # the k best, unordered: O(n)
-        order = np.argsort(-np.take_along_axis(s, top, 1), axis=1)
-        out[start : start + batch] = np.take_along_axis(top, order, 1)
+        top = np.argpartition(-s, k - 1, axis=1)[:, :k]      # the k best, unordered: O(n)
+        kth = np.take_along_axis(s, top, 1).min(axis=1)       # the k-th best score per user
+        for r in range(len(u)):
+            # Everything scoring at least the k-th best, including all items tied with it.
+            # Order by score, then by item id, so ties break the same way on every machine
+            # (argpartition alone picks among ties in a platform-dependent way).
+            cand = np.flatnonzero(s[r] >= kth[r])
+            out[start + r] = cand[np.lexsort((cand, -s[r, cand]))[:k]]
     return out
 
 
