@@ -124,6 +124,17 @@ def per_user_recall(recs: np.ndarray, truth: sp.csr_matrix, users: np.ndarray) -
     return hits.sum(1) / np.minimum(np.diff(truth.indptr)[users], recs.shape[1])
 
 
+def per_user(recs: np.ndarray, truth: sp.csr_matrix, users: np.ndarray) -> dict[str, np.ndarray]:
+    """precision, recall, hit and ndcg for each user separately (same definitions as `report`)."""
+    k = recs.shape[1]
+    hits = _hits(recs, truth, users)
+    n_true = np.diff(truth.indptr)[users]
+    discount = 1 / np.log2(np.arange(2, k + 2))
+    ideal = np.cumsum(discount)[np.minimum(n_true, k) - 1]
+    return {"precision": hits.mean(1), "recall": hits.sum(1) / np.minimum(n_true, k),
+            "hit": hits.any(1).astype(float), "ndcg": (hits * discount).sum(1) / ideal}
+
+
 def compare(models: dict, split: Split, k: int = 20, exclude_seen: bool = True) -> pl.DataFrame:
     """Fit each model on split.train, recommend k items per test user, and tabulate metrics."""
     rows = []
