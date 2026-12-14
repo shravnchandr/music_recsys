@@ -38,6 +38,8 @@ Music recommendation research on real listening data. Python 3.12 with uv; the p
 - **Quick local tests** use the 100-user sample in `data/lastfm1k-sample/` (22 MB, from
   `scripts/make_sample.py`): `MUSICREC_CACHE_DIR=data/lastfm1k-sample uv run python …`.
   Sample numbers are for smoke tests only. Report results only from Kaggle runs on the full data.
+  The full data isn't kept locally (deleted 2026-12-13). Rebuilding the sample needs it
+  downloaded again first (README, "run locally"). The sample's ids match the full data's.
 - The Kaggle CLI runs through `uvx --python 3.12 --with six kaggle …`, and isn't a project dependency.
 - New datasets: use a Kaggle copy when one exists and verify it against the original (md5 or
   row counts), or have a Kaggle job download it from the source.
