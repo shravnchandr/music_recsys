@@ -7,16 +7,28 @@ Every model change and its results are recorded in [EXPERIMENTS.md](EXPERIMENTS.
 
 ## Setup
 
+Notebooks run on Kaggle, so the data never needs to be downloaded locally. Locally you need
+[uv](https://docs.astral.sh/uv/) and a Kaggle API token in `~/.kaggle/kaggle.json`.
+
 ```sh
 uv sync
+uv run python scripts/kaggle_run.py run notebooks/04_als.ipynb
+```
+
+`kaggle_run.py` uploads `src/musicrec` as a private Kaggle dataset, runs the notebook there
+with Last.fm-1K attached ([`japarra27/lastfm-dataset`](https://www.kaggle.com/datasets/japarra27/lastfm-dataset),
+which matches the original files by md5), and saves the executed notebook back over the
+local copy. Kaggle installs the same numpy, scipy, polars and implicit versions as `uv.lock`,
+so results match a local run exactly.
+
+To run locally instead, download the data into `data/raw/` and use Jupyter:
+
+```sh
 mkdir -p data/raw
 curl -fL -A Mozilla/5.0 -o data/raw/lastfm-dataset-1K.tar.gz \
   http://mtg.upf.edu/static/datasets/last.fm/lastfm-dataset-1K.tar.gz   # ~640 MB
 uv run jupyter lab notebooks/
 ```
-
-The first notebook converts the raw TSV to Parquet (`data/lastfm1k/`). That takes about
-30 seconds and only happens once. `data/` is git-ignored.
 
 ## Layout
 
@@ -25,6 +37,8 @@ The first notebook converts the raw TSV to Parquet (`data/lastfm1k/`). That take
 | `src/musicrec/data.py` | Loads Last.fm-1K into integer-keyed Parquet tables and builds the users × items matrix |
 | `src/musicrec/evaluate.py` | Temporal test and validation splits, top-k recommendation, metrics and significance tests |
 | `src/musicrec/models.py` | Recommenders with a shared `fit(X)` / `score(users)` interface |
+| `scripts/kaggle_run.py` | Runs a notebook on Kaggle and downloads the executed copy |
+| `scripts/make_sample.py` | Writes a small user sample of the data for quick local tests |
 | `notebooks/` | One notebook per topic, in order |
 | `EXPERIMENTS.md` | Log of every model change, its settings and its results |
 
