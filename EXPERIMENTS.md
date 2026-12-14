@@ -19,15 +19,17 @@ Unless an entry says otherwise:
 
 ## Scoreboard
 
+Current numbers (E05 onwards: Kaggle runs, deterministic tie-breaking).
+
 | Model | Recall@20 | NDCG@20 | Coverage | Entry |
 |---|---|---|---|---|
 | Random | 0.0003 | 0.0003 | 9.2% | E02 |
-| Popular, by listeners (all-time) | 0.0632 | 0.0618 | 0.20% | E02 |
-| Popular, by listeners (last 28 days) | 0.0735 | 0.0683 | 0.15% | E02 |
-| ItemKNN (k=100, log, all-time profile) | 0.0730 | 0.0727 | 1.08% | E03 |
-| ItemKNN, 7-day half-life profile (validation-tuned) | 0.0753 | 0.0747 | 2.02% | E03, E04 |
-| ~~ItemKNN, 30-day half-life profile~~ (test-tuned, superseded) | ~~0.0814~~ | ~~0.0810~~ | 1.56% | E03 |
-| **ALS (64 factors, α=1, λ=10, log)** | **0.0844** | **0.0857** | 1.56% | E04 |
+| Popular, by listeners (all-time) | 0.0631 | 0.0617 | 0.20% | E02, E05 |
+| Popular, by listeners (last 28 days) | 0.0738 | 0.0685 | 0.15% | E02, E05 |
+| ItemKNN (k=100, log, all-time profile) | 0.0730 | 0.0727 | 1.07% | E03 |
+| ItemKNN, 7-day half-life profile (validation-tuned) | 0.0758 | 0.0753 | 2.00% | E04, E05 |
+| ~~ItemKNN, 30-day half-life profile~~ (test-tuned, superseded) | ~~0.0814~~ | ~~0.0810~~ | 1.54% | E03 |
+| **ALS (64 factors, α=1, λ=10, log)** | **0.0844** | **0.0857** | 1.55% | E04 |
 
 ---
 
@@ -190,3 +192,41 @@ had medians between 252 and 474. Every model is far more mainstream than real di
 - Tuned ALS is the best model so far and the first significant win over popularity.
 - Tuning on test had inflated the E03 recency result (see the correction there). Validation-only tuning from now on.
 - The gap between recommended and discovered popularity motivates the bias work in Part 2.
+
+## E05 · Kaggle runs and deterministic tie-breaking (setup change)
+
+**Change 1: where things run.** Notebooks now run on Kaggle (`scripts/kaggle_run.py`), with the
+`musicrec` code uploaded as a private dataset and Last.fm-1K from `japarra27/lastfm-dataset`. All
+three raw files are md5-identical to the original download. Kaggle installs numpy 2.5.5, scipy
+1.18.1, polars 2.2.0 and implicit 0.7.3, matching `uv.lock` (on Python 3.13; local is 3.12). A
+five-model check gave identical results locally and on Kaggle to 4 decimals.
+
+**Change 2: tie-breaking in `evaluate.recommend`.** Before, `np.argpartition` chose among items
+tied at the k-th score in a platform-dependent way, and Kaggle and local results differed slightly.
+Now ties are ordered by item id. **Item ids are numbered by popularity, so ties resolve towards
+more popular artists.** This matters mainly for popularity models with short windows (many equal
+counts) and for users whose scores are all zero (ALS: 2 of 687 validation users, whose plays were
+all below `min_users`). They now get a popularity fallback instead of an arbitrary list.
+
+**Effect** (notebooks 01–04 re-run on Kaggle; only the following moved):
+
+| Result | Before | After |
+|---|---|---|
+| Popular, by listeners (all-time) recall@20 | 0.0632 | 0.0631 |
+| Popular, last 7 / 28 / 90 / 365 days recall@20 | 0.0713 / 0.0735 / 0.0728 / 0.0651 | 0.0712 / **0.0738** / 0.0727 / 0.0654 |
+| Own favourites (repeats counted) recall@20 | 0.5524 | 0.5587 |
+| ItemKNN k=10 / min_users=20 recall@20 | 0.0727 / 0.0742 | 0.0755 / 0.0757 |
+| ItemKNN 7-day profile, test recall@20 | 0.0753 | **0.0758** |
+| ItemKNN vs popular (28d) | −0.0005 [−0.0094, +0.0079] | −0.0008 [−0.0097, +0.0075] |
+| ItemKNN 30-day vs popular (28d) | +0.0079 [−0.0023, +0.0168] | +0.0076 [−0.0026, +0.0166] |
+| ALS validation grid | best 0.1101 | best 0.1113 (+0.0012 everywhere: the 2 zero-score users) |
+| ItemKNN validation half-life (7 / 30 / 90 / 365 days) | 0.0997 / 0.0984 / 0.0963 / 0.0924 | 0.1009 / 0.0996 / 0.0974 / 0.0935 |
+| ALS vs popular (28d) | +0.0108 [+0.0012, +0.0202] | +0.0106 [**+0.0009**, +0.0200] |
+| ALS vs ItemKNN 7-day | +0.0091 [+0.0018, +0.0166] | +0.0085 [+0.0013, +0.0161] |
+
+**No conclusion changes.** The validation choices are the same (ALS 64/α=1/λ=10, ItemKNN half-life
+7 days), and ALS still significantly beats both. ALS's margin over recent popularity is now thin
+(the interval's lower end is +0.0009).
+
+**Also added:** `scripts/make_sample.py`, a 100-user local sample (22 MB) for smoke tests only.
+
