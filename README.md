@@ -50,6 +50,7 @@ uv run jupyter lab notebooks/
 | 02 | Baselines and evaluation | Temporal split, metrics by hand, popularity baselines, why only new artists count |
 | 03 | Item-item collaborative filtering | Cosine item-kNN by hand, the knobs, bootstrap significance, recency-weighted profiles, explanations |
 | 04 | Matrix factorisation (ALS) | Implicit ALS by hand, validation-only tuning, taste-space map, first popularity-bias measurement |
+| 05 | Popularity bias | Exposure of head/mid/tail artists, calibration (ΔGAP) by user group, accuracy gaps and which metric shows them, demographics |
 
 ## Dataset
 

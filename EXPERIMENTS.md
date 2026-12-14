@@ -230,3 +230,65 @@ all below `min_users`). They now get a popularity fallback instead of an arbitra
 
 **Also added:** `scripts/make_sample.py`, a 100-user local sample (22 MB) for smoke tests only.
 
+
+## E06 · Popularity bias: exposure, calibration and who is served (notebook 05)
+
+**Change:** no new model. Added `musicrec/bias.py` (artist popularity, head/mid/tail groups,
+user mainstreaminess, GAP/ΔGAP, Gini, group CIs) and `evaluate.per_user` (per-user precision,
+recall, hit and NDCG). Models: random, recent popularity (28d), ItemKNN 7-day profile, and ALS
+(64, α=1, λ=10), as in E04/E05.
+
+**Definitions:** artist popularity = share of users who played the artist in training. The head
+is the top artists holding 20% of user-artist listening (645 artists, 0.4%), and the tail is the
+bottom 20% (143,412 artists, 81%; median 1 listener). User mainstreaminess = share of the user's
+artists in the head. Users split 20/60/20 into niche (178), diverse (519) and mainstream (154).
+
+**Exposure** (share of 17,020 slots):
+
+| Source | Head | Mid | Tail | Gini (≥5 listeners) | Top-100 share | Tail artists recommended |
+|---|---|---|---|---|---|---|
+| Listening (train) | 0.200 | 0.600 | 0.200 | | | |
+| Discovered (test) | 0.121 | 0.568 | 0.311 | | | |
+| Random | 0.002 | 0.183 | 0.815 | 0.915 (floor) | 1% | 13,233 |
+| Recent popular | 0.994 | 0.006 | 0.000 | 0.997 | 95% | 0 |
+| ItemKNN 7d | 0.702 | 0.298 | 0.000 | 0.957 | 48% | 0 |
+| ALS | 0.708 | 0.292 | 0.000 | 0.959 | 31% | 0 |
+
+**Calibration, ΔGAP by user group** (mean [95% CI]; 1.0 = recommendations twice as popular as the profile):
+
+| Model | Niche | Diverse | Mainstream |
+|---|---|---|---|
+| Recent popular | 12.27 [10.40, 14.67] | 3.45 [3.34, 3.58] | 1.54 [1.46, 1.62] |
+| ItemKNN 7d | 3.50 [2.51, 5.07] | 1.95 [1.82, 2.08] | 0.94 [0.82, 1.04] |
+| ALS | 3.18 [2.32, 4.71] | 1.63 [1.56, 1.70] | 1.03 [0.97, 1.10] |
+
+**Accuracy, niche − mainstream** (difference of group means, bootstrap 95% CI):
+
+| Model | Recall@20 | Precision@20 | Hit rate | NDCG@20 |
+|---|---|---|---|---|
+| Recent popular | **−0.038 [−0.075, −0.004]** | +0.007 [−0.018, +0.031] | +0.032 [−0.071, +0.135] | −0.016 [−0.049, +0.013] |
+| ItemKNN 7d | −0.030 [−0.067, +0.002] | +0.001 [−0.023, +0.025] | +0.064 [−0.044, +0.165] | −0.010 [−0.037, +0.018] |
+| ALS | **−0.036 [−0.073, −0.002]** | −0.001 [−0.026, +0.024] | **+0.112 [+0.002, +0.210]** | −0.013 [−0.045, +0.016] |
+
+Niche users discover a median of 87 new artists, diverse users 35 and mainstream users 8. The
+share of those that are reachable (≥5 listeners) is 53%, 70% and 85%, and the share that are tail
+artists is 42%, 26% and 13%.
+
+**Demographics** (ALS; difference [95% CI]):
+
+| Comparison | Users | Recall@20 | ΔGAP | Mainstreaminess |
+|---|---|---|---|---|
+| Women − men | 331 vs 434 | −0.005 [−0.024, +0.015] | **−0.75 [−1.42, −0.36]** | **+0.060 [+0.039, +0.082]** |
+| Age <25 − 25+ | 143 vs 106 | −0.015 [−0.043, +0.012] | +0.82 [−0.23, +2.77] | +0.019 [−0.020, +0.059] |
+| United States − rest of world | 192 vs 237 | +0.011 [−0.016, +0.037] | **−0.50 [−0.73, −0.29]** | **+0.044 [+0.014, +0.075]** |
+
+**Conclusions:**
+- No model ever recommends a tail artist, though tail artists are 31% of discoveries.
+- Every model is miscalibrated towards popularity, most of all for niche users (ALS ≈ 4× as
+  popular as a niche user's own artists, vs 2× for mainstream users). This reproduces Kowald et al. (2020).
+- **The "niche users get less accurate recommendations" result depends on the metric.** It holds
+  for recall but not for precision or NDCG, and hit rate favours niche users. The recall gap comes
+  from niche users discovering about 10× more artists (recall's denominator), not from less precise lists.
+- No demographic group has a significant accuracy gap. Men and listeners outside the US are pushed
+  significantly further from their taste, which matches their lower mainstreaminess. "Mainstream" is
+  defined by a mostly US/UK/European user base, so artist country is the next thing to check.
